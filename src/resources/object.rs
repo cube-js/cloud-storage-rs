@@ -927,8 +927,6 @@ impl Object {
         content_disposition: Option<String>,
         custom_metadata: &HashMap<String, String>,
     ) -> crate::Result<String> {
-        use openssl::sha;
-
         if duration > 604800 {
             let msg = format!(
                 "duration may not be greater than 604800, but was {}",
@@ -973,7 +971,7 @@ impl Object {
         );
 
         // 2 get hex encoded SHA256 hash the canonical request
-        let hash = sha::sha256(canonical_request.as_bytes());
+        let hash = ring::digest::digest(&ring::digest::SHA256, canonical_request.as_bytes());
         let hex_hash = hex::encode(hash);
 
         // 3 construct the string to sign
@@ -1075,13 +1073,32 @@ impl Object {
 
     #[inline(always)]
     fn sign_str(message: &str) -> Result<Vec<u8>, Error> {
-        use openssl::{hash::MessageDigest, pkey::PKey, sign::Signer};
-
-        let key = PKey::private_key_from_pem(crate::SERVICE_ACCOUNT.private_key.as_bytes())?;
-        let mut signer = Signer::new(MessageDigest::sha256(), &key)?;
-        signer.update(message.as_bytes())?;
-        Ok(signer.sign_to_vec()?)
+        rsa_pkcs1_sha256(
+            crate::SERVICE_ACCOUNT.private_key.as_bytes(),
+            message.as_bytes(),
+        )
     }
+}
+
+/// Signs `message` with RSASSA-PKCS1-v1_5 over SHA-256. The key is PEM, either PKCS#8
+/// (`PRIVATE KEY`, what Google issues for service accounts) or PKCS#1 (`RSA PRIVATE KEY`).
+fn rsa_pkcs1_sha256(private_key_pem: &[u8], message: &[u8]) -> Result<Vec<u8>, Error> {
+    use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
+
+    let key_pem = pem::parse(private_key_pem)?;
+    let key = if key_pem.tag() == "RSA PRIVATE KEY" {
+        RsaKeyPair::from_der(key_pem.contents())?
+    } else {
+        RsaKeyPair::from_pkcs8(key_pem.contents())?
+    };
+    let mut signature = vec![0; key.public().modulus_len()];
+    key.sign(
+        &RSA_PKCS1_SHA256,
+        &ring::rand::SystemRandom::new(),
+        message,
+        &mut signature,
+    )?;
+    Ok(signature)
 }
 
 const ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
@@ -1100,6 +1117,37 @@ fn percent_encode_noslash(input: &str) -> String {
 
 fn percent_encode(input: &str) -> String {
     utf8_percent_encode(input, ENCODE_SET).to_string()
+}
+
+#[cfg(test)]
+mod signing_tests {
+    use super::rsa_pkcs1_sha256;
+
+    // Throwaway key generated for these tests; the signature was produced from it with
+    // `openssl dgst -sha256 -sign`, the implementation this code replaced.
+    const PKCS8_KEY: &str = include_str!("../../test-data/rsa_pkcs8.pem");
+    const PKCS1_KEY: &str = include_str!("../../test-data/rsa_pkcs1.pem");
+    const OPENSSL_SIGNATURE: &str = include_str!("../../test-data/rsa_pkcs8.sig.hex");
+    const MESSAGE: &[u8] = b"GOOG4-RSA-SHA256\nstring to sign";
+
+    #[test]
+    fn signs_like_openssl_with_a_pkcs8_key() {
+        let signature = rsa_pkcs1_sha256(PKCS8_KEY.as_bytes(), MESSAGE).unwrap();
+
+        assert_eq!(hex::encode(signature), OPENSSL_SIGNATURE);
+    }
+
+    #[test]
+    fn signs_like_openssl_with_a_pkcs1_key() {
+        let signature = rsa_pkcs1_sha256(PKCS1_KEY.as_bytes(), MESSAGE).unwrap();
+
+        assert_eq!(hex::encode(signature), OPENSSL_SIGNATURE);
+    }
+
+    #[test]
+    fn a_key_that_is_not_pem_is_an_error() {
+        assert!(rsa_pkcs1_sha256(b"not a key", MESSAGE).is_err());
+    }
 }
 
 #[cfg(test)]
