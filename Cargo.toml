@@ -1,6 +1,6 @@
 [package]
 name = "cloud-storage"
-version = "0.7.1"
+version = "0.7.2"
 authors = ["Luuk Wester <luuk.wester@gmail.com>"]
 edition = "2018"
 description = "A crate for uploading files to Google cloud storage, and for generating download urls."
@@ -18,10 +18,13 @@ default = ["native-tls"]
 sync = ["reqwest/blocking"]
 native-tls = ["reqwest/default-tls"]
 rustls-tls = ["reqwest/rustls-tls"]
-trust-dns = ["reqwest/trust-dns"]
+# rustls without a bundled crypto provider: the application installs one
+# (e.g. aws-lc-rs) as the process default before the first request.
+rustls-tls-no-provider = ["reqwest/rustls-tls-webpki-roots-no-provider"]
+trust-dns = ["reqwest/hickory-dns"]
 
 [dependencies]
-reqwest =          { version = "0.11", default-features = false, features = ["json", "stream"] }
+reqwest =          { version = "0.12.9", default-features = false, features = ["json", "stream"] }
 percent-encoding = { version = "2",    default-features = false }
 jsonwebtoken =     { version = "7",    default-features = false }
 serde =            { version = "1",    default-features = false, features = ["derive"] }
@@ -31,7 +34,7 @@ lazy_static =      { version = "1",    default-features = false }
 dotenv =           { version = "0.15", default-features = false }
 openssl =          { version = "0.10", default-features = false }
 chrono =           { version = "0.4",  default-features = false, features = ["serde"] }
-hex =              { version = "0.4",  default-features = false }
+hex =              { version = "0.4",  default-features = false, features = ["alloc"] }
 tokio =            { version = "1.0",  default-features = false, features = ["macros", "rt"] }
 futures =          { version = "0.3",  default_features = false, features = ["alloc"] }
 bytes =            { version = "1.0",  default_features = false }
